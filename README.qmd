@@ -1,0 +1,148 @@
+---
+title: "Credenciamento Docente PPGE (ME315)"
+author: "Danillo dos Santos Lemes(174608), Gustavo Mazo Vieira (187263), Tiago Perroni Cogo (281972), Pedro da Costa Lacerda (258354)"
+format: html
+---
+
+Site que calcula se um professor está **Apto** ao credenciamento, a partir do currículo Lattes (XML)
+e do ranking de revistas SCImago (SJR), seguindo os Artigos X e Y do case.
+
+Feito em **R Shiny + SQLite (RSQLite)**.
+
+**Divisão do trabalho (a ideia central do projeto):**
+
+| Quem | Faz o quê |
+|---|---|
+| **SQL (SQLite)** | Todo o cálculo: percentis, nota de cada revista, cruzamento Lattes × SJR, remoção de duplicatas, top 4, soma, buscas e rankings |
+| **R** | Só o necessário: ler CSV/XML, limpar texto, abrir o banco e mandar rodar o chunk SQL certo, desenhar o site (Shiny) |
+
+---
+
+## 1. Como rodar (3 passos)
+
+1. **Instalar os pacotes** (só uma vez): abra `instalar_pacotes.R` no RStudio e clique em **Source**.
+2. **Abrir o projeto:** dê dois cliques em `credenciamento.Rproj` (assim o RStudio fica na pasta certa).
+3. **Ligar o site:** abra `app.R` e clique em **Run App**. A senha de teste está no arquivo `senha.txt` (`ppge2026`).
+
+O banco `dados/sjr.db` já vem pronto. Para **refazê-lo** (por exemplo, com CSVs novos), coloque os CSVs em
+`dados/csv_sjr/` e rode `1_criar_banco.R` (clique em **Source**).
+
+Para conferir que as regras estão certas: abra `testes/rodar_testes.R` e clique em **Source**.
+No final deve aparecer `Todos os testes passaram.`
+
+Requisitos: R 4.2 ou mais novo, pacote `shiny` 1.5 ou mais novo, `RSQLite` recente (SQLite 3.25+).
+
+---
+
+## 2. Mapa do projeto — “onde está cada coisa?”
+
+```
+credenciamento_shiny/
+│
+├── README.qmd / README.md     <- este guia
+├── credenciamento.Rproj       <- abra este arquivo no RStudio
+├── instalar_pacotes.R         <- instala os pacotes (1 vez)
+├── 1_criar_banco.R            <- cria o banco a partir dos CSVs (1 vez)
+├── 3_publicar_na_nuvem.R      <- coloca o site na internet (shinyapps.io)
+├── senha.txt                  <- senha do site
+├── .gitignore                 <- lista do que não sobe para o GitHub
+├── app.R                      <- LIGA O SITE (monta as peças abaixo)
+│
+├── sql/                       <- *** AQUI ESTÁ O CÁLCULO (SQL em chunks {sql connection=con}) ***
+│   ├── criar_banco.qmd        roda uma vez; chunks passo1_ ... passo5_ (tabelas, percentis, nota p_i, índices)
+│   ├── avaliacao.qmd          roda a cada docente avaliado (cruzar com SJR, duplicatas, top 4, contagens)
+│   ├── consulta.qmd           aba "Consulta por revista" (buscas e detalhe da revista)
+│   └── ranking.qmd            aba "Ranking por área"
+│
+├── R/                         <- o "cola" em R (o Shiny carrega tudo sozinho)
+│   ├── configuracao.R         <- *** TODOS os números e a senha: nota 1,25, corte 0,25, anos... ***
+│   ├── sql_utils.R            abrir o banco e rodar os chunks `{sql}` dos .qmd
+│   ├── texto.R                limpar nome de revista e ISSN
+│   ├── formatacao.R           formatar notas, pivotar tabelas
+│   ├── criar_banco.R          lê os CSVs e roda os chunks de sql/criar_banco.qmd
+│   ├── lattes.R               lê o currículo Lattes (XML/ZIP)
+│   ├── regras.R               janela de anos do Artigo Y
+│   ├── avaliar_docente.R      chama os SQL de avaliacao/
+│   ├── consultar_revista.R    chama os SQL de consulta/
+│   ├── ranking_por_area.R     chama os SQL de ranking/
+│   ├── ajuda_lattes.R         caixa "Como baixar meu Lattes" (+ vídeo)
+│   └── aba_avaliacao.R / aba_consulta.R / aba_ranking.R   as três telas
+│
+├── www/estilo.css             <- cores e visual do site
+├── www/video/                 <- (opcional) vídeo do Lattes
+├── dados/sjr.db               <- o banco pronto
+├── dados/csv_sjr/             <- onde ficam os CSVs do SCImago
+└── testes/rodar_testes.R      <- testes automáticos
+```
+
+**Regra de ouro para se achar:** o *número* ou a *regra* que você quer mudar → `R/configuracao.R`.
+A *conta* → chunk `{sql}` com o nome parecido, em `sql/*.qmd`. A *tela* → `R/aba_*.R`.
+
+---
+
+## 3. Como o cálculo funciona, passo a passo
+
+**Ao montar o banco** (`1_criar_banco.R`):
+1. O R lê os CSVs, limpa os nomes e os ISSNs e joga em tabelas de passagem (`stg_*`).
+2. Os chunks `passo2_...` separam áreas, revistas e ISSNs.
+3. Os chunks `passo3_...` calculam o **percentil** (0 a 1, 1 = melhor revista da área) de cada revista em cada área e ano.
+4. Os chunks `passo4_...` guardam a nota **p_i = maior percentil da revista em qualquer área e qualquer ano**.
+
+**Ao avaliar um docente** (aba “Avaliação do docente”):
+1. `R/lattes.R` lê o XML e extrai os artigos completos (título, revista, ISSN, ano).
+2. `R/regras.R` calcula os anos avaliados (4 anos; mais anos se houver licença/PcD).
+3. O chunk `lattes_cruzado` descobre a revista de cada artigo e cola a nota p_i.
+4. O chunk `lattes_final` junta duplicatas (mesmo título e ano).
+5. O chunk `escolher_melhores` pega os até 4 melhores, descarta notas abaixo de 0,25 e soma.
+6. **Apto** se a soma ≥ 1,25. O mesmo passo roda de novo só com a área Matemática (análise de risco CAPES).
+
+---
+
+## 4. “Quero mudar…” → onde mexer
+
+| Quero mudar | Onde |
+|---|---|
+| Nota de corte (1,25), nota mínima por revista (0,25), nº de artigos (4) | `R/configuracao.R` |
+| Anos de ampliação (licença parental, PcD) | `R/configuracao.R` |
+| A senha do site | `senha.txt` (uma linha só) |
+| O link do vídeo “Como baixar o Lattes” | `R/configuracao.R` (`LINK_VIDEO_LATTES`) |
+| O texto dos passos “Como baixar o Lattes” | `R/ajuda_lattes.R` |
+| Como se escolhe o top 4 / como se soma | `sql/avaliacao.qmd` (chunk `escolher_melhores`) |
+| Como se descobre a revista de um artigo | `sql/avaliacao.qmd` (chunk `lattes_cruzado`) |
+| O que é artigo duplicado | `sql/avaliacao.qmd` (chunk `lattes_final`) |
+| Como se calcula o percentil | `sql/criar_banco.qmd` (chunk `passo3_percentis`) |
+| Como se calcula p_i (máximo dos máximos) | `sql/criar_banco.qmd` (chunks `passo4_...`) |
+| Limites de “Estável / Volátil” | `sql/consulta.qmd` (chunk `detalhe_constancia`) |
+| Cores e visual | `www/estilo.css` |
+| Textos e botões de uma tela | `R/aba_avaliacao.R`, `R/aba_consulta.R` ou `R/aba_ranking.R` |
+| Quais artigos do Lattes são lidos | `R/lattes.R` |
+
+Depois de mudar um chunk de `sql/criar_banco.qmd`, rode `1_criar_banco.R` de novo (ou renderize o próprio `criar_banco.qmd`).
+Mudanças em `avaliacao.qmd`, `consulta.qmd`, `ranking.qmd`, `R/` ou `www/` valem assim que você der **Run App** outra vez.
+
+---
+
+## 5. Segurança
+
+- **Senha:** o site só mostra as abas depois do login (o conteúdo nem é enviado ao navegador antes). A senha fica em `senha.txt`, fora do GitHub.
+- **Banco somente leitura:** o site abre o banco só para leitura; ninguém consegue alterar os dados das revistas.
+- **Privacidade:** o Lattes é lido na hora, nunca salvo; CPF e dados pessoais não são lidos.
+- **Limite:** é uma senha única do departamento (como pedido no case). Para trocar, edite `senha.txt` e publique de novo.
+
+## 6. Decisões de modelagem
+
+- **Percentil** = `PERCENT_RANK` do SJR dentro de cada (área, ano), só entre revistas que têm SJR.
+- **Cruzamento**: pelo ISSN (impresso ou online; se divergirem, vale a maior nota); se não houver ISSN ou não casar, pelo nome padronizado.
+- **Duplicatas**: mesmo título padronizado + mesmo ano → conta uma vez (fica a de maior nota).
+- **Corte individual**: `p_i >= 0,25` (o PDF diz “igual ou superior”).
+- **Janela**: pedido em 2027 avalia 2023–2026. Licença parental +2 anos cada; licença médica = meses ÷ 12 (arredondado para cima); PcD/dependente +2 anos; tudo acumula. O PDF fala em “até cinco anos” para PcD — mude `ANOS_PCD` se a comissão preferir.
+- **Privacidade**: o Lattes é lido na hora e nunca salvo; CPF e dados pessoais não são lidos.
+
+## 7. Problemas comuns
+
+| Sintoma | O que fazer |
+|---|---|
+| `Banco de dados nao encontrado` | Rode `1_criar_banco.R` (ou renderize `sql/criar_banco.qmd`) ou confira se `dados/sjr.db` existe |
+| `there is no package called ...` | Rode `instalar_pacotes.R` |
+| `SQLite ... e muito antigo` | `install.packages("RSQLite")` |
+| Mexeu em `sql/criar_banco.qmd` e nada mudou | Rode `1_criar_banco.R` de novo |
